@@ -43,9 +43,12 @@ class RadialExecutor:
     type-preserving identities. Results are shared only while work is in flight;
     RadialD is deliberately not a persistent cache.
 
-    Every caller receives its own deep copy of a shared value, so one caller
-    mutating its result can never change what another caller sees or make a
-    digest disagree with its value.
+    The owner receives the object its compute returned. At completion RadialD
+    deep-copies that value once, then verifies and digests the copy; every
+    joiner receives its own deep copy of that snapshot. One caller mutating its
+    result therefore can't change what another caller sees, and a joiner's value
+    always matches its digest. The snapshot costs one deep copy per owner call,
+    whether or not anyone joins.
     """
 
     def __init__(self) -> None:
@@ -123,14 +126,15 @@ class RadialExecutor:
 
         try:
             value = compute()
-            if verifier is not None and not verifier(value):
+            # Snapshot first, then verify and digest the snapshot: nothing but
+            # RadialD holds it, so the digest joiners receive always describes
+            # the value they receive, even if something else still mutates the
+            # object compute returned.
+            snapshot = copy.deepcopy(value)
+            if verifier is not None and not verifier(snapshot):
                 raise ValueError("RadialD verifier rejected computed output")
-            digest = self._digest(value)
-            # Joiners copy from this snapshot, taken before the owner's caller
-            # (or anything else holding the value) can change it.
-            future.set_result(
-                WorkResult(value=copy.deepcopy(value), digest=digest, shared=False)
-            )
+            digest = self._digest(snapshot)
+            future.set_result(WorkResult(value=snapshot, digest=digest, shared=False))
             return WorkResult(value=value, digest=digest, shared=False)
         except Exception as exc:
             future.set_exception(exc)

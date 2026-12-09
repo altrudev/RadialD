@@ -8,7 +8,7 @@ RadialD is a small, local-first execution and assurance primitive.
 - v0.2: lineage-safe shared-prefix execution.
 - v0.3: type-preserving canonical identity, joiner-side verifier enforcement, bounded shared waits, and first-class weak-link analysis.
 - v0.4: evidence-bound assurance fabric, attestation self-binding, signed assurance receipts.
-- v0.4.2: audit hardening: evidence must bind every required field, no evidence means a human decides, every caller gets a private copy of shared values (see SECURITY.md).
+- v0.4.2 / v0.4.3: audit hardening and independent-review follow-ups: evidence must bind every required field, no evidence means a human decides, every caller gets a private copy of shared values (see SECURITY.md).
 
 RadialD is **not a persistent cache**, sandbox, policy engine, or proof that arbitrary programs are deterministic.
 

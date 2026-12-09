@@ -307,3 +307,65 @@ class InputErrorTypeTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class IndependentReviewTests(unittest.TestCase):
+    """Follow-ups from the independent review of v0.4.2."""
+
+    def test_policy_must_require_binding_fields(self):
+        with self.assertRaises(ValueError):
+            EvidencePolicy(policy_id="p", action_class="a", required_binding_fields=())
+
+    def test_bind_evidence_must_require_fields(self):
+        with self.assertRaises(ValueError):
+            bind_evidence([], verifier=ALLOW_ALL, required_fields=())
+
+    def test_joiner_snapshot_matches_digest_under_concurrent_mutation(self):
+        for _ in range(20):
+            # Big enough that digesting takes a while, so the mutator runs
+            # between the digest and any copy taken after it.
+            shared = {"n": 0, "pad": list(range(20000))}
+            stop = threading.Event()
+
+            def churn():
+                while not stop.is_set():
+                    shared["n"] += 1
+
+            mutator = threading.Thread(target=churn)
+            mutator.start()
+            try:
+                out, _ = shared_pair(lambda: shared)
+            finally:
+                stop.set()
+                mutator.join()
+            joiner = out["joiner"]
+            self.assertEqual(stable_digest(joiner.value), joiner.digest)
+
+    def test_more_non_string_envelope_fields_are_value_errors(self):
+        base = dict(
+            source="s",
+            source_schema="s/1",
+            artifact_digest=d("a"),
+            verifier_id="v",
+            trust_anchor_fingerprint=d("b"),
+            verified_at="2026-12-08T00:00:00Z",
+            freshness_scope="preflight",
+            disposition="VERIFIED",
+            bindings={},
+        )
+        for field, bad in (
+            ("freshness_scope", []),
+            ("disposition", {}),
+            ("source", object()),
+            ("bindings", {"action_digest": 5}),
+        ):
+            with self.assertRaises(ValueError, msg=field):
+                EvidenceEnvelope.create(**{**base, field: bad})
+
+    def test_create_digest_is_unchanged_for_valid_envelopes(self):
+        e = env("gate", action_digest=d("1"), resource_id="r1")
+        self.assertTrue(e.attestation_integrity_ok())
+        self.assertEqual(
+            e.attestation_digest,
+            "sha256:" + stable_digest({**e.attestation_payload()}),
+        )

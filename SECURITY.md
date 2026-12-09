@@ -129,7 +129,7 @@ eligible for trust, even if the external verifier callback returns true.
 Use EvidenceEnvelope.create() to construct a self-bound envelope.
 
 
-## v0.4.2 audit hardening (2026-12-08)
+## v0.4.2 audit hardening and v0.4.3 review follow-ups (2026-12-08)
 
 - **Evidence must name the action it belongs to.** A trusted envelope that
   lacks any field in `required_binding_fields` cannot close its source's
@@ -141,10 +141,16 @@ Use EvidenceEnvelope.create() to construct a self-bound envelope.
 - **No evidence is not assurance.** `WeakLinkAnalyzer.analyze([])` and an empty
   `analyze_evidence_bundle()` return the `evidence_absent` link and
   `human_required`, not `autonomous_with_receipts`.
-- **Shared values are private per caller.** The owner keeps the computed value;
-  the in-flight table holds a deep-copied snapshot, and each joiner receives its
-  own deep copy. One caller mutating its result can no longer change another
-  caller's value or make a digest or graph lineage disagree with it.
+- **Shared values are private per caller.** The owner keeps the object its
+  compute returned; RadialD deep-copies it once at completion, verifies and
+  digests that snapshot, and gives each joiner its own deep copy of it. One
+  caller mutating its result can no longer change another caller's value, and a
+  joiner's value always matches its digest even if something else keeps
+  mutating the original. Cost: one deep copy per owner call, joined or not.
+- **A policy must bind something.** `EvidencePolicy.required_binding_fields`
+  and `bind_evidence(required_fields=...)` must name at least one field; an
+  empty list raises `ValueError`, because with nothing to bind, evidence from
+  any action would agree.
 - **Physical Gate findings budget.** More than 64 findings, or findings that are
   not a list of objects, add an UNRESOLVED `physical_findings_budget` or
   `physical_findings_format` link instead of being silently dropped.
@@ -154,5 +160,7 @@ Use EvidenceEnvelope.create() to construct a self-bound envelope.
   `SystemExit`, `KeyboardInterrupt` or another non-`Exception`, joiners receive a
   `RuntimeError` rather than the interrupt itself.
 - **Bad input raises the documented errors.** Strings that are not valid
-  Unicode (lone surrogates) and values nested deeper than 128 levels raise
-  `CanonicalizationError`; non-string envelope fields raise `ValueError`.
+  Unicode (lone surrogates) and values with more than 128 nested containers
+  raise `CanonicalizationError` (work keys and authorities allow 127, because
+  RadialD wraps them in one more list); envelope fields of the wrong type raise
+  `ValueError`, from both the constructor and `EvidenceEnvelope.create()`.

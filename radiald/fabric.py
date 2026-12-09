@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 import hmac
 from itertools import islice
@@ -76,9 +76,9 @@ class EvidenceEnvelope:
         if not _sha256_text(self.trust_anchor_fingerprint):
             raise ValueError("trust_anchor_fingerprint must be sha256")
         _utc(self.verified_at)
-        if self.freshness_scope not in ALLOWED_SCOPES:
+        if not isinstance(self.freshness_scope, str) or self.freshness_scope not in ALLOWED_SCOPES:
             raise ValueError("unsupported freshness_scope")
-        if self.disposition not in ALLOWED_DISPOSITIONS:
+        if not isinstance(self.disposition, str) or self.disposition not in ALLOWED_DISPOSITIONS:
             raise ValueError("unsupported disposition")
         if not _sha256_text(self.attestation_digest):
             raise ValueError("attestation_digest must be sha256")
@@ -112,18 +112,9 @@ class EvidenceEnvelope:
     ) -> EvidenceEnvelope:
         if not isinstance(bindings, Mapping):
             raise ValueError("bindings must be a mapping")
-        payload = {
-            "source": source,
-            "source_schema": source_schema,
-            "artifact_digest": artifact_digest,
-            "verifier_id": verifier_id,
-            "trust_anchor_fingerprint": trust_anchor_fingerprint,
-            "verified_at": verified_at,
-            "freshness_scope": freshness_scope,
-            "disposition": disposition,
-            "bindings": dict(bindings),
-        }
-        return cls(
+        # Validate every field before digesting, so bad input raises
+        # ValueError rather than CanonicalizationError from the digest.
+        unsigned = cls(
             source=source,
             source_schema=source_schema,
             artifact_digest=artifact_digest,
@@ -133,7 +124,11 @@ class EvidenceEnvelope:
             freshness_scope=freshness_scope,
             disposition=disposition,
             bindings=dict(bindings),
-            attestation_digest="sha256:" + stable_digest(payload),
+            attestation_digest="sha256:" + "0" * 64,
+        )
+        return replace(
+            unsigned,
+            attestation_digest="sha256:" + stable_digest(unsigned.attestation_payload()),
         )
 
     def attestation_payload(self) -> dict[str, object]:
@@ -186,6 +181,9 @@ class EvidencePolicy:
             raise ValueError("action_class required and must be <=128 chars")
         _validate_names(self.required_sources, "required_sources")
         _validate_names(self.required_binding_fields, "required_binding_fields")
+        if not self.required_binding_fields:
+            # With nothing to bind, evidence from any action would "agree".
+            raise ValueError("required_binding_fields must name at least one field")
         _validate_names(self.preflight_sources, "preflight_sources")
         if self.preflight_sources and not set(self.preflight_sources).issubset(
             self.required_sources
@@ -319,6 +317,8 @@ def bind_evidence(
         raise ValueError("max_envelopes must be between 1 and 1024")
     fields = tuple(required_fields)
     _validate_names(fields, "required_fields")
+    if not fields:
+        raise ValueError("required_fields must name at least one field")
     items, exceeded = _collect_bounded(envelopes, max_envelopes)
     trust = _evaluate_trust(items, verifier)
     return _bind_trusted(
