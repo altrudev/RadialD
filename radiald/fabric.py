@@ -5,7 +5,7 @@ from datetime import datetime, timezone
 import hmac
 from itertools import islice
 from types import MappingProxyType
-from typing import Callable, Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 
 from .canonical import stable_digest
 from .weaklink import WeakLinkAnalyzer, WeakLinkReport, WeakLinkSignal, WeakLinkStatus
@@ -40,6 +40,11 @@ def _sha256_text(value: str) -> bool:
     return len(text) == 64 and all(ch in "0123456789abcdef" for ch in text)
 
 
+def _text(value: object, label: str, limit: int) -> None:
+    if not isinstance(value, str) or not value.strip() or len(value) > limit:
+        raise ValueError(f"{label} required and must be a string <={limit} chars")
+
+
 def _validate_names(values: tuple[str, ...], label: str) -> None:
     if len(values) > 64:
         raise ValueError(f"{label} exceeds 64 entries")
@@ -63,14 +68,11 @@ class EvidenceEnvelope:
     attestation_digest: str
 
     def __post_init__(self) -> None:
-        if not self.source.strip() or len(self.source) > 128:
-            raise ValueError("source required and must be <=128 chars")
-        if not self.source_schema.strip() or len(self.source_schema) > 256:
-            raise ValueError("source_schema required and must be <=256 chars")
+        _text(self.source, "source", 128)
+        _text(self.source_schema, "source_schema", 256)
         if not _sha256_text(self.artifact_digest):
             raise ValueError("artifact_digest must be sha256")
-        if not self.verifier_id.strip() or len(self.verifier_id) > 256:
-            raise ValueError("verifier_id required and must be <=256 chars")
+        _text(self.verifier_id, "verifier_id", 256)
         if not _sha256_text(self.trust_anchor_fingerprint):
             raise ValueError("trust_anchor_fingerprint must be sha256")
         _utc(self.verified_at)
@@ -81,6 +83,8 @@ class EvidenceEnvelope:
         if not _sha256_text(self.attestation_digest):
             raise ValueError("attestation_digest must be sha256")
 
+        if not isinstance(self.bindings, Mapping):
+            raise ValueError("bindings must be a mapping")
         copied = dict(self.bindings)
         if len(copied) > 64:
             raise ValueError("too many bindings")
@@ -105,7 +109,9 @@ class EvidenceEnvelope:
         freshness_scope: str,
         disposition: str,
         bindings: Mapping[str, str],
-    ) -> "EvidenceEnvelope":
+    ) -> EvidenceEnvelope:
+        if not isinstance(bindings, Mapping):
+            raise ValueError("bindings must be a mapping")
         payload = {
             "source": source,
             "source_schema": source_schema,
@@ -202,6 +208,10 @@ class BindingReport:
     conflicts: Mapping[str, tuple[str, ...]]
     missing: tuple[str, ...]
     budget_exceeded: bool = False
+    # Fingerprints of trusted envelopes that do not carry every required
+    # binding field. Such evidence could belong to another action, so it
+    # neither closes its source nor lets the bundle count as consistent.
+    incomplete: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -243,6 +253,19 @@ def _trusted(envelope: EvidenceEnvelope, trust: Mapping[str, bool]) -> bool:
     return bool(trust.get(envelope.fingerprint(), False))
 
 
+def _complete(envelope: EvidenceEnvelope, fields: Iterable[str]) -> bool:
+    return all(field in envelope.bindings for field in fields)
+
+
+def _eligible(
+    envelope: EvidenceEnvelope,
+    trust: Mapping[str, bool],
+    fields: Iterable[str],
+) -> bool:
+    """Trusted, and bound to every required field (so tied to this action)."""
+    return _trusted(envelope, trust) and _complete(envelope, fields)
+
+
 def _bind_trusted(
     items: tuple[EvidenceEnvelope, ...],
     trust: Mapping[str, bool],
@@ -253,8 +276,14 @@ def _bind_trusted(
     resolved: dict[str, str] = {}
     conflicts: dict[str, tuple[str, ...]] = {}
     missing: list[str] = []
+    fields = tuple(required_fields)
+    incomplete = sorted({
+        envelope.fingerprint()
+        for envelope in items
+        if _trusted(envelope, trust) and not _complete(envelope, fields)
+    })
 
-    for field in tuple(required_fields):
+    for field in fields:
         values = sorted({
             envelope.bindings[field]
             for envelope in items
@@ -268,11 +297,14 @@ def _bind_trusted(
             conflicts[field] = tuple(values)
 
     return BindingReport(
-        consistent=not conflicts and not missing and not budget_exceeded,
+        consistent=(
+            not conflicts and not missing and not incomplete and not budget_exceeded
+        ),
         resolved=MappingProxyType(resolved),
         conflicts=MappingProxyType(conflicts),
         missing=tuple(sorted(missing)),
         budget_exceeded=budget_exceeded,
+        incomplete=tuple(incomplete),
     )
 
 
@@ -326,7 +358,10 @@ def _policy_signals_from_items(
 
     for source in policy.required_sources:
         matches = by_source.get(source, [])
-        closed = any(_trusted(envelope, trust) for envelope in matches)
+        closed = any(
+            _eligible(envelope, trust, policy.required_binding_fields)
+            for envelope in matches
+        )
         signals.append(WeakLinkSignal(
             name=f"required_evidence:{source}",
             severity=1.0,
@@ -337,7 +372,8 @@ def _policy_signals_from_items(
             reversible=False,
             evidence=(
                 "trusted verifier attestation present"
-                if closed else "required trusted evidence missing"
+                if closed
+                else "required trusted evidence missing or not bound to every required field"
             ),
         ))
 
@@ -348,7 +384,7 @@ def _policy_signals_from_items(
     for source in fresh_sources:
         candidates = [
             envelope for envelope in by_source.get(source, [])
-            if _trusted(envelope, trust)
+            if _eligible(envelope, trust, policy.required_binding_fields)
             and envelope.freshness_scope == "preflight"
         ]
         if not candidates:
@@ -394,6 +430,12 @@ def _policy_signals_from_items(
     elif binding.missing:
         binding_status = WeakLinkStatus.UNRESOLVED
         binding_evidence = "missing=" + ",".join(binding.missing)
+    elif binding.incomplete:
+        partial = set(binding.incomplete)
+        binding_status = WeakLinkStatus.UNRESOLVED
+        binding_evidence = "incomplete=" + ",".join(sorted({
+            envelope.source for envelope in items if envelope.fingerprint() in partial
+        }))
     else:
         binding_status = WeakLinkStatus.CLOSED
         binding_evidence = "required bindings agree across trusted evidence"

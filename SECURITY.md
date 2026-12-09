@@ -127,3 +127,32 @@ freshness scope, disposition, and immutable bindings.
 An envelope whose attestation digest does not match those fields is never
 eligible for trust, even if the external verifier callback returns true.
 Use EvidenceEnvelope.create() to construct a self-bound envelope.
+
+
+## v0.4.2 audit hardening (2026-12-08)
+
+- **Evidence must name the action it belongs to.** A trusted envelope that
+  lacks any field in `required_binding_fields` cannot close its source's
+  `required_evidence` or `evidence_freshness` link, and makes the
+  `cross_evidence_binding` link UNRESOLVED (`BindingReport.incomplete`, also in
+  the assurance receipt). Before this, an envelope that simply omitted
+  `action_digest` could close its source, so evidence from another action could
+  compose into a fully assured bundle.
+- **No evidence is not assurance.** `WeakLinkAnalyzer.analyze([])` and an empty
+  `analyze_evidence_bundle()` return the `evidence_absent` link and
+  `human_required`, not `autonomous_with_receipts`.
+- **Shared values are private per caller.** The owner keeps the computed value;
+  the in-flight table holds a deep-copied snapshot, and each joiner receives its
+  own deep copy. One caller mutating its result can no longer change another
+  caller's value or make a digest or graph lineage disagree with it.
+- **Physical Gate findings budget.** More than 64 findings, or findings that are
+  not a list of objects, add an UNRESOLVED `physical_findings_budget` or
+  `physical_findings_format` link instead of being silently dropped.
+- **DSR exit code.** Only the integer `0` counts as success (`False`, `0.0` and
+  `"0"` do not).
+- **Interrupts stay with the owner.** If the owner computation raises
+  `SystemExit`, `KeyboardInterrupt` or another non-`Exception`, joiners receive a
+  `RuntimeError` rather than the interrupt itself.
+- **Bad input raises the documented errors.** Strings that are not valid
+  Unicode (lone surrogates) and values nested deeper than 128 levels raise
+  `CanonicalizationError`; non-string envelope fields raise `ValueError`.

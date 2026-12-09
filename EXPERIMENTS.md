@@ -30,3 +30,10 @@ Find them later with `git log --oneline --grep '^exp:'`.
 ## Log
 
 <!-- Newest entries at the bottom. -->
+
+## 2026-12-08: proving evidence belongs to one action
+- Unknown: whether checking that trusted evidence never *disagrees* on binding fields (action, resource, policy...) is enough to stop evidence from different actions composing.
+- Why it wasn't obvious: v0.4 resolved each field across the whole bundle and only flagged conflicts, which looked sufficient; the gap only shows when an envelope leaves a field out instead of contradicting it.
+- Tried: an audit proof-of-concept with two required sources where one envelope omits `action_digest`.
+- Result: v0.4.1 reported assurance 1.0 and `autonomous_with_receipts`. Requiring every trusted envelope to carry every required field (v0.4.2) makes the same bundle UNRESOLVED; the 39 existing tests still pass, plus 18 new regression tests.
+- Decided (Val): fix it together with the other six audit findings (2026-12-08).

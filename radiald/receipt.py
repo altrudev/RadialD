@@ -52,6 +52,7 @@ def make_assurance_receipt(
             "resolved": dict(result.binding.resolved),
             "conflicts": {k: list(v) for k, v in result.binding.conflicts.items()},
             "missing": list(result.binding.missing),
+            "incomplete": list(result.binding.incomplete),
         },
         "system_assurance": result.report.system_assurance,
         "maximum_safe_autonomy": result.report.maximum_safe_autonomy.value,

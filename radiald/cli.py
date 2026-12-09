@@ -5,6 +5,7 @@ import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 
+from . import __version__
 from .core import RadialExecutor
 from .graph import RadialGraphExecutor, Stage
 from .weaklink import WeakLinkAnalyzer, WeakLinkSignal, WeakLinkStatus
@@ -38,7 +39,7 @@ def _demo(jobs: int, delay: float) -> int:
     elapsed = time.perf_counter() - start
     stats = engine.stats()
 
-    print("RadialD v0.3 single-node demo")
+    print(f"RadialD v{__version__} single-node demo")
     print(f"logical requests:       {stats.logical_requests}")
     print(f"physical executions:    {stats.physical_executions}")
     print(f"shared requests:        {stats.shared_requests}")
@@ -84,7 +85,7 @@ def _graph_demo(delay: float) -> int:
         and stats.logical_requests == 6
     )
 
-    print("RadialD v0.3 graph demo")
+    print(f"RadialD v{__version__} graph demo")
     print("logical pipelines:      2")
     print("logical node requests:  6")
     print(f"physical executions:    {stats.physical_executions}")
@@ -118,7 +119,7 @@ def _weaklink_demo() -> int:
         ),
     ])
 
-    print("RadialD v0.3 weak-link demo")
+    print(f"RadialD v{__version__} weak-link demo")
     print(f"system assurance:       {report.system_assurance:.3f}")
     print(
         "bounding link:          "

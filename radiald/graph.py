@@ -1,7 +1,8 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Callable, Generic, Hashable, Iterable, TypeVar
+from collections.abc import Callable, Hashable, Iterable
+from typing import Generic, TypeVar
 
 from .canonical import stable_digest, typed_identity
 from .core import RadialExecutor, WorkResult, WorkStats
@@ -82,10 +83,13 @@ class RadialGraphExecutor:
             node_input = value
             node_input_digest = input_digest
 
+            def compute(s: Stage[object] = stage, v: object = node_input) -> object:
+                return s.transform(v)
+
             result: WorkResult[object] = self._executor.run(
                 authority=authority,
                 work_key=node_key,
-                compute=lambda s=stage, v=node_input: s.transform(v),
+                compute=compute,
                 verifier=stage.verifier,
                 join_timeout=join_timeout,
             )

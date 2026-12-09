@@ -5,6 +5,8 @@ from typing import Any
 
 from .weaklink import WeakLinkAnalyzer, WeakLinkReport, WeakLinkSignal, WeakLinkStatus
 
+_MAX_FINDINGS = 64
+
 _REQUIRED_RECEIPT_DIMENSIONS = (
     "semantic", "authority", "state", "resource", "security", "physical", "lineage"
 )
@@ -178,23 +180,41 @@ def physical_gate_signals(
         evidence=f"disposition={disposition or 'missing'}",
     ))
 
-    findings = payload.get("findings", [])
-    if isinstance(findings, list):
-        for item in findings[:64]:
-            if not isinstance(item, Mapping):
-                continue
-            code = str(item.get("code") or item.get("reason") or "unknown").strip().lower()
-            disp = str(item.get("disposition", disposition))
-            status = (
-                WeakLinkStatus.CONTAINED
-                if verified and disp == "BLOCK"
-                else WeakLinkStatus.UNRESOLVED
-            )
-            out.append(_signal(
-                f"physical_finding:{code}", 0.90, 0.95, status,
-                affects=("physical", "state", "execution"), depth=2,
-                evidence=f"finding disposition={disp}",
-            ))
+    findings = payload.get("findings")
+    if findings is None:
+        findings = []
+    malformed = not isinstance(findings, list)
+    if malformed:
+        findings = []
+    for item in findings[:_MAX_FINDINGS]:
+        if not isinstance(item, Mapping):
+            malformed = True
+            continue
+        code = str(item.get("code") or item.get("reason") or "unknown").strip().lower()
+        disp = str(item.get("disposition", disposition))
+        status = (
+            WeakLinkStatus.CONTAINED
+            if verified and disp == "BLOCK"
+            else WeakLinkStatus.UNRESOLVED
+        )
+        out.append(_signal(
+            f"physical_finding:{code}", 0.90, 0.95, status,
+            affects=("physical", "state", "execution"), depth=2,
+            evidence=f"finding disposition={disp}",
+        ))
+
+    if malformed:
+        out.append(_signal(
+            "physical_findings_format", 1.0, 1.0, WeakLinkStatus.UNRESOLVED,
+            affects=("physical", "state", "execution"), depth=2, reversible=False,
+            evidence="findings must be a list of objects",
+        ))
+    if len(findings) > _MAX_FINDINGS:
+        out.append(_signal(
+            "physical_findings_budget", 1.0, 1.0, WeakLinkStatus.UNRESOLVED,
+            affects=("physical", "state", "execution"), depth=2, reversible=False,
+            evidence=f"{len(findings)} findings exceed the budget of {_MAX_FINDINGS}; the rest were not evaluated",
+        ))
 
     if state_lineage_ok is True and verified:
         lineage_status = WeakLinkStatus.CLOSED
@@ -236,7 +256,15 @@ def dsr_result_signals(verification: object) -> tuple[WeakLinkSignal, ...]:
             evidence=f"state={v.get('state', 'missing')}",
         )
     ]
-    passed = verified and v.get("status") == "PASS" and v.get("exit_code") == 0
+    exit_code = v.get("exit_code")
+    # Only the integer 0 is success: False, 0.0 and "0" compare equal or look
+    # alike but are not exit codes.
+    passed = (
+        verified
+        and v.get("status") == "PASS"
+        and type(exit_code) is int
+        and exit_code == 0
+    )
     out.append(_signal(
         "remote_execution_outcome", 0.90, 1.0,
         WeakLinkStatus.CLOSED if passed else WeakLinkStatus.UNRESOLVED,

@@ -1,9 +1,11 @@
 from __future__ import annotations
 
+import copy
 from dataclasses import dataclass
 import threading
 from concurrent.futures import Future, TimeoutError as FutureTimeoutError
-from typing import Callable, Generic, TypeVar
+from collections.abc import Callable
+from typing import Generic, TypeVar, cast
 
 from .canonical import stable_digest, typed_identity
 
@@ -40,6 +42,10 @@ class RadialExecutor:
     Sharing is allowed only when both authority and work key have identical,
     type-preserving identities. Results are shared only while work is in flight;
     RadialD is deliberately not a persistent cache.
+
+    Every caller receives its own deep copy of a shared value, so one caller
+    mutating its result can never change what another caller sees or make a
+    digest disagree with its value.
     """
 
     def __init__(self) -> None:
@@ -99,39 +105,53 @@ class RadialExecutor:
 
         if not owner:
             try:
-                result = future.result(timeout=join_timeout)
+                shared_result = future.result(timeout=join_timeout)
             except FutureTimeoutError as exc:
                 with self._lock:
                     self._timed_out_joins += 1
                 raise TimeoutError("timed out waiting for shared RadialD work") from exc
-            value = result.value  # type: ignore[assignment]
-            if verifier is not None and not verifier(value):  # type: ignore[arg-type]
+            # A private copy: the verifier and the caller see exactly the
+            # value that was digested, whatever other callers do to theirs.
+            shared_value = cast(T, copy.deepcopy(shared_result.value))
+            if verifier is not None and not verifier(shared_value):
                 with self._lock:
                     self._rejected_shared_outputs += 1
                 raise ValueError("RadialD verifier rejected shared output")
             with self._lock:
                 self._shared_requests += 1
-            return WorkResult(value=value, digest=result.digest, shared=True)  # type: ignore[arg-type]
+            return WorkResult(value=shared_value, digest=shared_result.digest, shared=True)
 
         try:
             value = compute()
             if verifier is not None and not verifier(value):
                 raise ValueError("RadialD verifier rejected computed output")
-            result: WorkResult[T] = WorkResult(
-                value=value, digest=self._digest(value), shared=False
+            digest = self._digest(value)
+            # Joiners copy from this snapshot, taken before the owner's caller
+            # (or anything else holding the value) can change it.
+            future.set_result(
+                WorkResult(value=copy.deepcopy(value), digest=digest, shared=False)
             )
-            future.set_result(result)  # type: ignore[arg-type]
-            return result
-        except BaseException as exc:
+            return WorkResult(value=value, digest=digest, shared=False)
+        except Exception as exc:
             future.set_exception(exc)
+            raise
+        except BaseException as exc:
+            # SystemExit, KeyboardInterrupt and friends belong to the owner's
+            # thread; joiners get an ordinary error instead of being shut down.
+            future.set_exception(
+                RuntimeError(
+                    "shared RadialD work was interrupted in its owner "
+                    f"({type(exc).__name__})"
+                )
+            )
             raise
         finally:
             with self._lock:
                 self._inflight.pop(composite, None)
-                authorities = self._active_key_authorities.get(work_id)
-                if authorities is not None:
-                    authorities.discard(authority_id)
-                    if not authorities:
+                active = self._active_key_authorities.get(work_id)
+                if active is not None:
+                    active.discard(authority_id)
+                    if not active:
                         self._active_key_authorities.pop(work_id, None)
 
     def stats(self) -> WorkStats:

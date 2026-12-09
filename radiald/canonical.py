@@ -11,6 +11,11 @@ class CanonicalizationError(TypeError):
     """Raised when a value cannot be represented without ambiguity."""
 
 
+# Containers nested deeper than this fail closed instead of exhausting the
+# interpreter stack (RecursionError) part-way through a fingerprint.
+MAX_DEPTH = 128
+
+
 def _canonical(value: Any, stack: set[int]) -> object:
     value_type = type(value)
 
@@ -25,6 +30,12 @@ def _canonical(value: Any, stack: set[int]) -> object:
             raise CanonicalizationError("non-finite floats are not supported")
         return ["float", value.hex()]
     if value_type is str:
+        try:
+            value.encode("utf-8")
+        except UnicodeEncodeError as exc:
+            raise CanonicalizationError(
+                "strings must be valid Unicode (no lone surrogates)"
+            ) from exc
         return ["str", value]
     if value_type is bytes:
         return ["bytes", base64.b64encode(value).decode("ascii")]
@@ -33,6 +44,10 @@ def _canonical(value: Any, stack: set[int]) -> object:
         ident = id(value)
         if ident in stack:
             raise CanonicalizationError("cyclic values are not supported")
+        if len(stack) >= MAX_DEPTH:
+            raise CanonicalizationError(
+                f"values nested deeper than {MAX_DEPTH} are not supported"
+            )
         stack.add(ident)
         try:
             if value_type is list:

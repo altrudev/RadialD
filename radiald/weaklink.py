@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from enum import Enum
-from typing import Iterable
+from collections.abc import Iterable
 
 
 class WeakLinkStatus(str, Enum):
@@ -73,6 +73,17 @@ class WeakLinkReport:
     links: tuple[WeakLinkSignal, ...]
 
 
+EVIDENCE_ABSENT = WeakLinkSignal(
+    name="evidence_absent",
+    severity=1.0,
+    confidence=1.0,
+    status=WeakLinkStatus.UNRESOLVED,
+    affects=("provenance", "execution"),
+    reversible=False,
+    evidence="no signals were supplied; absence of evidence is not assurance",
+)
+
+
 class WeakLinkAnalyzer:
     """Rank explicit assurance signals and identify the current bounding link."""
 
@@ -80,7 +91,7 @@ class WeakLinkAnalyzer:
         self.policy = policy or WeakLinkPolicy()
 
     def analyze(self, signals: Iterable[WeakLinkSignal]) -> WeakLinkReport:
-        links = tuple(signals)
+        links = tuple(signals) or (EVIDENCE_ABSENT,)
         ranked = sorted(
             links,
             key=lambda link: (
